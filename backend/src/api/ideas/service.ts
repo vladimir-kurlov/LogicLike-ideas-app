@@ -1,28 +1,31 @@
+import { Idea } from "@prisma/client";
+
 import { prisma } from "@/prisma";
 import { HttpError } from "@/utils/errors";
 import { config } from "@/config";
 
-export const getAllIdeas = async (clientIp: string | undefined) => {
-  const ideas = await prisma.idea.findMany({
-    orderBy: [{ votesCount: "desc" }, { id: "asc" }],
-    select: { id: true, title: true, description: true, votesCount: true },
-  });
+type IdeaWithVote = Pick<Idea, "id" | "title" | "description" | "votesCount"> & {
+  voteId: number | null;
+};
 
-  let votedByIp = new Set<number>();
-  if (clientIp) {
-    const votes = await prisma.vote.findMany({
-      where: { voterIp: clientIp },
-      select: { ideaId: true },
-    });
-    votedByIp = new Set(votes.map((v) => v.ideaId));
-  }
+export const getAllIdeas = async (clientIp: string | undefined) => {
+  if (!clientIp) return [];
+
+  const ideas = await prisma.$queryRaw<IdeaWithVote[]>`
+    SELECT i.id, i.title, i.description, i."votesCount", v.id as "voteId"
+    FROM "Idea" i
+    LEFT JOIN "Vote" v
+      ON i."id" = v."ideaId"
+      AND v."voterIp" = ${clientIp}
+    ORDER BY i."votesCount" DESC, i."id" ASC
+  `;
 
   return ideas.map((i) => ({
     id: i.id,
     title: i.title,
     description: i.description,
     votes: i.votesCount,
-    canVote: clientIp ? !votedByIp.has(i.id) : true,
+    canVote: i.voteId === null,
   }));
 };
 
